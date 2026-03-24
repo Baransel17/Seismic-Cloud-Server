@@ -4,27 +4,25 @@ const { InfluxDB, Point } = require('@influxdata/influxdb-client');
 const TelegramBot = require('node-telegram-bot-api');
 
 //  --- 1. TELEGRAM BOT CONFIGURATIONS ---
-//  REPLACE THESE WITH YOUR ACTUAL TOKEN AND CHAT ID!
-const TELEGRAM_TOKEN = '8625777227:AAGz7hb4O8JRsosIcIdLBtifpVmz35NxnzI'; 
-const TARGET_CHAT_ID = '7867482148'; 
+const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN; 
+const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID; 
 
-//  Initialize the bot (polling is false because we only SEND messages, not receive)
 const bot = new TelegramBot(TELEGRAM_TOKEN, { polling: false });
 
 //  --- 2. INFLUXDB CONFIGURATIONS ---
-const token = 'hCg8Eb272e1vU6IbkTHPEP6FujRmIlmZ63ntIpV0EvRetm4AguGduRjwCIoCCw5a_g9iAFokPTJvm8_uBif-Fg==';
-const org = 'SeismicNetwork';
-const bucket = 'station_data';
-const url = 'http://localhost:8086';
+const token = process.env.INFLUX_TOKEN;
+const org = process.env.INFLUX_ORG;
+const bucket = process.env.INFLUX_BUCKET;
+const url = process.env.INFLUX_URL;
 
 const influxDB = new InfluxDB({ url, token });
 const writeApi = influxDB.getWriteApi(org, bucket);
 
 //  --- 3. CLOUD MQTT CONFIGURATIONS ---
-const cloudBrokerUrl = 'mqtts://023fe86f55ab4f17a863c9545121dff3.s1.eu.hivemq.cloud:8883';
+const cloudBrokerUrl = process.env.MQTT_BROKER_URL;
 const mqttOptions = {
-    username: 'seismic_node',
-    password: 'AdminVbo171717',
+    username: process.env.MQTT_USERNAME,
+    password: process.env.MQTT_PASSWORD,
     clientId: 'NodeServer_' + Math.random().toString(16).substring(2, 8) 
 };
 
@@ -37,7 +35,6 @@ mqttClient.on('connect', () => {
     mqttClient.subscribe(topic, (err) => {
         if(!err) {
             console.log(`📡 Listening to topic: ${topic}`);
-            //  Send a startup message to Telegram to verify it works
             bot.sendMessage(TARGET_CHAT_ID, "🟢 *Node Server Online!* Monitoring seismic network...", {parse_mode: 'Markdown'});
         } else {
             console.error('❌ MQTT Subscription Error:', err);
@@ -84,7 +81,6 @@ mqttClient.on('message', (topic, message) => {
     else if (statusMessage === 'DEVICE_DISPLACED') statusCode = 4;
 
     //  --- TELEGRAM ALERT LOGIC ---
-    //  Only send Telegram alerts for Critical Events
     if (statusMessage === 'EARTHQUAKE_ALARM' || statusMessage === 'DEVICE_DISPLACED' || statusMessage === 'SYSTEM_ONLINE') {
         
         let alertMessage = "";
@@ -99,21 +95,17 @@ mqttClient.on('message', (topic, message) => {
             alertMessage += `📡 <b>Station:</b> ${stationName}\n`;
             alertMessage += `⚠️ <b>Device has fallen or displaced from its calibration point!</b> Needs physical inspection.`;
         } else if (statusMessage === 'SYSTEM_ONLINE') {
-            //  System Boot Alert
             alertMessage = `✅ <b>STATION ONLINE & ARMED</b> ✅\n\n`;
             alertMessage += `📡 <b>Station:</b> ${stationName}\n`;
             alertMessage += `🌍 <b>Status:</b> Connected to Cloud. Calibrated and monitoring.\n`;
             
-            //  If GPS hasn't locked on yet during boot-up, inform the user
             if (latitude === 0.0 && longitude === 0.0) {
                 alertMessage += `\n⏳ <i>Waiting for GPS satellite fix... (Location pin will not be sent until satellites are locked).</i>`;
             }
         }
 
-        //  Send Text Message first, then send the GPS Location Pin (if valid)
         bot.sendMessage(TARGET_CHAT_ID, alertMessage, {parse_mode: 'HTML'})
             .then(() => {
-                //  If we have valid coordinates, send the native Telegram Map Pin!
                 if (latitude !== 0.0 && longitude !== 0.0) {
                     bot.sendLocation(TARGET_CHAT_ID, latitude, longitude);
                 }
